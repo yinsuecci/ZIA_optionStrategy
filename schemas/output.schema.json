@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://zia-optionstrategy.local/schemas/output.schema.json",
+  "title": "Commodity and BTC Option Terminal Distribution Output Contract",
+  "description": "Optimizer-ready terminal price distribution, moments/quantiles, and exact analytical per-strike option valuation.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "project",
+    "metadata",
+    "summary",
+    "grid",
+    "option_valuation",
+    "audit"
+  ],
+  "properties": {
+    "schema_version": { "type": "string", "const": "1.0.0" },
+    "project": { "type": "string" },
+    "metadata": {
+      "type": "object",
+      "required": [
+        "future",
+        "symbol",
+        "term",
+        "asof",
+        "expiry",
+        "forward",
+        "discount",
+        "sessions",
+        "model",
+        "measure",
+        "direction_mode",
+        "resolved_direction_model",
+        "short_fallback",
+        "lag",
+        "tilt",
+        "directional_adjustment",
+        "delta_logit",
+        "parameter_source",
+        "adjustment_threshold"
+      ],
+      "properties": {
+        "symbol": { "type": "string", "minLength": 1 },
+        "term": { "type": "string", "enum": ["short", "main", "medium", "long"] },
+        "measure": { "type": "string", "enum": ["risk_neutral_vwap", "risk_neutral", "futures_directional"] },
+        "direction_mode": { "const": "extended_global" },
+        "tilt": { "type": "string", "enum": ["none", "esscher"] },
+        "parameter_source": { "type": "string", "minLength": 1 },
+        "adjustment_threshold": { "type": "number", "exclusiveMinimum": 0 }
+      },
+      "if": { "properties": { "symbol": { "const": "BTC" } } },
+      "then": { "properties": { "lag": { "const": 0 } } },
+      "else": { "properties": { "lag": { "const": 1 } } }
+    },
+    "summary": {
+      "type": "object",
+      "required": [
+        "mean",
+        "std",
+        "skew",
+        "kurtosis",
+        "prior_mean",
+        "prior_up_prob",
+        "up_forward_prob",
+        "width50",
+        "width90",
+        "quantiles"
+      ]
+    },
+    "grid": {
+      "type": "object",
+      "required": ["n_nodes", "n_bins", "price", "cdf", "pdf", "bin_mid", "bin_prob"]
+    },
+    "option_valuation": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "side",
+          "strike",
+          "bid",
+          "ask",
+          "mid",
+          "spread_pct",
+          "model_fair_value",
+          "expected_payoff",
+          "itm_prob",
+          "edge_vs_mid",
+          "buy_edge",
+          "sell_edge",
+          "signal"
+        ]
+      }
+    },
+    "audit": {
+      "type": "object",
+      "required": ["solver", "tilt", "n_quotes", "bin_prob_sum"]
+    },
+    "event_quote": { "type": "object" }
+  }
+}
