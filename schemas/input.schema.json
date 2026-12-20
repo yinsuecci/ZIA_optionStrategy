@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://zia-optionstrategy.local/schemas/input.schema.json",
-  "title": "Commodity and BTC Option Terminal Distribution Input Snapshot",
-  "description": "Option order-book snapshot for extended_global with Esscher tilt. The engine checks the contract, feature cutoff and vintages, quote consistency and timestamp ordering.",
+  "title": "Commodity Option Terminal Distribution Input Snapshot",
+  "description": "Option order-book snapshot for the hierarchical_multitask model with Esscher tilt. The engine checks the contract, feature cutoff and vintages, quote consistency and timestamp ordering.",
   "type": "object",
   "required": [
     "future",
@@ -24,7 +24,15 @@
   ],
   "properties": {
     "future": { "type": "string", "minLength": 1, "description": "Underlying futures contract identifier, e.g. 'INE.sc2503'." },
-    "symbol": { "type": "string", "minLength": 1, "description": "Commodity root symbol, e.g. 'SC', 'AU', 'AG', or 'BTC'." },
+    "symbol": {
+      "description": "Uppercase commodity root symbol.",
+      "enum": [
+        "A", "AG", "AL", "AO", "AP", "AU", "B", "BR", "C", "CF", "CU", "EB",
+        "EG", "FG", "I", "JD", "L", "LC", "M", "MA", "NI", "OI", "P", "PB",
+        "PF", "PG", "PK", "PP", "PX", "RB", "RM", "RU", "SA", "SC", "SF", "SH",
+        "SI", "SM", "SN", "SR", "TA", "UR", "V", "Y", "ZC", "ZN"
+      ]
+    },
     "term": { "type": "string", "enum": ["short", "main", "medium", "long"], "description": "Option expiry bucket." },
     "asof": { "type": "string", "format": "date-time", "description": "Timezone-aware ISO-8601 forecast timestamp (known_at < asof < expiry)." },
     "known_at": { "type": "string", "format": "date-time" },
@@ -54,10 +62,22 @@
       }
     },
     "model_config": { "type": "object", "additionalProperties": false, "description": "Omit or leave empty. Model overrides are not supported." },
-    "feature_cut": { "type": "integer", "minimum": 10000101, "maximum": 99991231, "description": "YYYYMMDD, checked by the engine: previous Shanghai calendar day for commodities; UTC date of asof for BTC." },
+    "feature_cut": { "type": "integer", "minimum": 10000101, "maximum": 99991231, "description": "Previous Shanghai calendar day in YYYYMMDD, not earlier than the joint training cutoff." },
     "features_known_at": { "type": "string", "format": "date-time" },
     "daily_known_at": { "type": "string", "format": "date-time" },
-    "features": { "type": "object" },
+    "features": {
+      "type": "object",
+      "description": "22 commodity factors and three reserved cs_ keys with zero weight. Use null for missing values. The engine derives log_h and is_short from sessions and term.",
+      "required": [
+        "carry", "basis_mom_20", "basis_mom_60", "tsmom_5", "tsmom_20", "tsmom_60",
+        "dist_52w_high", "close_settle_gap", "good_bad_rv_diff", "oi_chg_20", "vol_oi_ratio",
+        "carry_vol", "tsmom_5_vol", "tsmom_20_vol", "tsmom_60_vol", "curve_curv",
+        "front_oi_share", "oi_term_slope", "vol_ratio", "volume_shift", "down_share",
+        "range_pos", "cs_carry_rank", "cs_basis_mom_60_rank", "cs_dist_52w_rank"
+      ],
+      "maxProperties": 25,
+      "additionalProperties": { "type": ["number", "null"] }
+    },
     "event": {
       "type": "object",
       "additionalProperties": false,
@@ -78,51 +98,6 @@
         { "required": ["interval"] },
         { "required": ["low", "high"] }
       ]
-    }
-  },
-  "if": { "properties": { "symbol": { "const": "BTC" } } },
-  "then": {
-    "required": ["spot"],
-    "properties": {
-      "spot": { "type": "number", "exclusiveMinimum": 0 },
-      "asof": { "$ref": "#/$defs/btcTime" },
-      "expiry": { "$ref": "#/$defs/btcTime" },
-      "features": {
-        "required": ["mom_1d", "mom_7d", "rv_7d"],
-        "additionalProperties": false,
-        "properties": {
-          "mom_1d": { "type": "number" },
-          "mom_7d": { "type": "number" },
-          "rv_7d": { "type": "number", "exclusiveMinimum": 0 }
-        }
-      }
-    },
-    "oneOf": [
-      { "properties": { "sessions": { "enum": [1, 7] }, "term": { "const": "short" } } },
-      { "properties": { "sessions": { "const": 30 }, "term": { "const": "main" } } }
-    ]
-  },
-  "else": {
-    "properties": {
-      "features": {
-        "description": "25 futures term-structure and microstructure factors (null allowed for missing values).",
-        "required": [
-          "carry", "basis_mom_20", "basis_mom_60", "tsmom_5", "tsmom_20", "tsmom_60",
-          "dist_52w_high", "close_settle_gap", "good_bad_rv_diff", "oi_chg_20", "vol_oi_ratio",
-          "carry_vol", "tsmom_5_vol", "tsmom_20_vol", "tsmom_60_vol", "curve_curv",
-          "front_oi_share", "oi_term_slope", "vol_ratio", "volume_shift", "down_share",
-          "range_pos", "cs_carry_rank", "cs_basis_mom_60_rank", "cs_dist_52w_rank"
-        ],
-        "maxProperties": 25,
-        "additionalProperties": { "type": ["number", "null"] }
-      }
-    }
-  },
-  "$defs": {
-    "btcTime": {
-      "description": "Exactly 08:00 UTC. The engine normalizes nonzero timezone offsets before checking the time and horizon.",
-      "if": { "pattern": "([Zz]|[+-]00:00)$" },
-      "then": { "pattern": "[Tt]08:00:00([.]0+)?([Zz]|[+-]00:00)$" }
     }
   }
 }

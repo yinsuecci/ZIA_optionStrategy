@@ -10,13 +10,13 @@ from scipy.special import ndtr
 from model import get_parameters
 
 
-def make_book(symbol: str = "AU") -> dict[str, Any]:
-    btc = symbol == "BTC"
-    asof = datetime(2027, 1, 4, 8, tzinfo=timezone.utc)
-    if not btc:
-        asof = asof.replace(hour=6, minute=55)
+def make_book(symbol: str = "AU", *, asof: datetime | None = None) -> dict[str, Any]:
+    profile = get_parameters(symbol)
+    if asof is None:
+        known = datetime.strptime(str(profile["known"]), "%Y%m%d")
+        asof = known.replace(hour=6, minute=55, tzinfo=timezone.utc) + timedelta(days=1)
     seen = asof - timedelta(seconds=1)
-    cutoff = seen if btc else asof - timedelta(days=1)
+    cutoff = asof - timedelta(days=1)
     forward, discount, sd = 100., .99, .1
     quotes = []
     for strike in (95., forward, 105.):
@@ -25,16 +25,12 @@ def make_book(symbol: str = "AU") -> dict[str, Any]:
             # Price both sides from the same lognormal law to preserve parity.
             mid = float(discount * sign * (forward * ndtr(sign*d) - strike * ndtr(sign*(d-sd))))
             quotes.append(dict(side=side, strike=strike, bid=mid*.99, ask=mid*1.01, known_at=seen.isoformat()))
-    features: dict[str, float | None] = dict.fromkeys(get_parameters(symbol)["names"][:-2])
-    if btc:
-        features.update(mom_1d=.01, mom_7d=.02, rv_7d=.5)
-    else:
-        features.update(tsmom_5=.03, tsmom_20=.05, vol_oi_ratio=1.)
+    features: dict[str, float | None] = dict.fromkeys(profile["names"][:-2])
+    features.update(tsmom_5=.03, tsmom_20=.05, vol_oi_ratio=1.)
     return dict(
-        symbol=symbol, future=symbol if btc else symbol+"2703", asof=asof.isoformat(),
-        expiry=(asof+timedelta(days=30)).isoformat(), term="main", sessions=30 if btc else 22,
+        symbol=symbol, future=symbol+(asof+timedelta(days=60)).strftime("%y%m"), asof=asof.isoformat(),
+        expiry=(asof+timedelta(days=30)).isoformat(), term="main", sessions=22,
         known_at=seen.isoformat(), rate_known_at=cutoff.isoformat(), daily_known_at=cutoff.isoformat(),
         features_known_at=cutoff.isoformat(), feature_cut=int(cutoff.strftime("%Y%m%d")),
         forward=forward, discount=discount, sd=sd, quotes=quotes, features=features,
-        **({"spot": forward-1} if btc else {}),
     )

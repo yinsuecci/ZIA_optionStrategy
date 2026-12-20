@@ -1,4 +1,4 @@
-"""As-of feature matrices. Cross-product ranks are for the archived comparator only."""
+"""Build lagged features from each commodity's own contract history."""
 from __future__ import annotations
 
 from datetime import date
@@ -14,10 +14,9 @@ from model.daily import NAMES, MAX_GAP, feature_matrix, make_panel
 ROOT = Path(__file__).resolve().parents[1]
 BARS = ROOT / "statistics/option_ticks/physical_research/contract_bars"
 KEY = ["symbol","future","day","end"]
-RANK = [0, 2, 6]
 
 
-def one_product(g: pd.DataFrame, cutoff: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+def one_product(g: pd.DataFrame, cutoff: int) -> pd.DataFrame:
     symbol = g.symbol.iat[0]
     if g.symbol.nunique()!=1:
         raise ValueError("expected one product")
@@ -46,32 +45,12 @@ def one_product(g: pd.DataFrame, cutoff: int) -> tuple[pd.DataFrame, pd.DataFram
     out = pd.DataFrame(x,columns=NAMES,index=g.index)
     out["feature_day"] = np.where(valid,panel.day[i],0)
     out["code"] = g.future.str.upper().map(contracts)
-    # The comparator cannot use future sample membership to rank contemporaneous contracts.
-    u = np.flatnonzero(live.any(axis=1))
-    v = np.argmax(np.where(live[u],panel.volume[u],-1.),axis=1)
-    lead,_ = feature_matrix(panel,u,v)
-    ref = pd.DataFrame(lead[:,RANK],index=panel.day[u],columns=RANK)
-    ref["symbol"] = symbol
-    return out,ref
+    return out
 
 
 def build(data: pd.DataFrame) -> pd.DataFrame:
-    local = []
-    comparators = []
-    for _,g in data.groupby("symbol"):
-        features,ref = one_product(g,int(data.day.max()))
-        local.append(features)
-        comparators.append(ref)
-    result = pd.concat(local).sort_index()
+    cutoff = int(data.day.max())
+    result = pd.concat([one_product(g, cutoff) for _,g in data.groupby("symbol")]).sort_index()
     if not result.index.equals(data.index) or not result.feature_day.lt(data.day).all():
         raise ValueError("misaligned or noncausal feature")
-    for idx,col in zip(RANK,NAMES[22:25],strict=True):
-        by_day = pd.concat(comparators).pivot(columns="symbol",values=idx).sort_index()
-        groups = {day:np.sort(row.dropna().to_numpy()) for day,row in by_day.iterrows()}
-        def position(day: int, value: float) -> float:
-            peer = groups.get(day)
-            if peer is None or len(peer)<2 or not np.isfinite(value):
-                return np.nan
-            return float((peer.searchsorted(value,"left")+peer.searchsorted(value,"right"))/len(peer)-1)
-        result["legacy_"+col] = [position(d,x) for d,x in zip(result.feature_day,result[NAMES[idx]],strict=True)]
     return data.join(result,validate="1:1")

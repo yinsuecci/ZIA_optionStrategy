@@ -3,9 +3,7 @@
 /.private/
 /statistics/
 /reports/
-/validation/*.png
-/validation/*.csv
-/validation/btc_validation.json
+/validation/
 /input.json
 /input.jsonl
 /output.json

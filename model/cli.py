@@ -1,4 +1,4 @@
-"""Price commodity and BTC option snapshots from a JSON file or a JSONL stream."""
+"""Price commodity option snapshots from a JSON file or a JSONL stream."""
 from __future__ import annotations
 
 import argparse
@@ -111,7 +111,7 @@ def _error_message(exc: Exception) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Terminal Expiry Distribution Model CLI (Delivery v1.0)")
+    parser = argparse.ArgumentParser(description="Hierarchical commodity expiry distribution")
     parser.add_argument("input_path", type=Path, help="Input JSON (single) or JSONL (with --batch)")
     parser.add_argument("-o", "--output", type=Path, default=None, help="Output JSON/JSONL file path (default: stdout)")
     parser.add_argument("--batch", action="store_true", help="Treat input_path as newline-delimited JSONL")

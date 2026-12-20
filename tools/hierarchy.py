@@ -6,23 +6,14 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.special import expit
 
+from model.factors import DELTA_CLIP, SECTOR, SECTORS, Z_CLIP
 
-SECTORS = {
-    "贵金属": "AG AU",
-    "有色金属": "AL AO CU NI PB SN ZN",
-    "新能源": "LC SI",
-    "黑色金属": "I RB SF SM",
-    "能源": "PG SC ZC",
-    "基础化工": "FG SA SH UR V",
-    "石化聚酯": "EB EG L MA PF PP PX TA",
-    "橡胶": "BR RU",
-    "油脂油料": "A B M OI P PK RM Y",
-    "农牧软商品": "AP C CF JD SR",
-}
-ROOTS = tuple(s for group in SECTORS.values() for s in group.split())
+ROOTS = tuple(SECTOR)
 PARENT = np.array([i for i,group in enumerate(SECTORS.values()) for _ in group.split()])
-SECTOR = {s: name for name,group in SECTORS.items() for s in group.split()}
 MARKET_L2 = 100.
+# Selected with labels available by 2024-12-25, before the 2025 evaluation.
+SECTOR_L2 = 1600.
+PRODUCT_L2 = 1600.
 
 
 def _check_ids(ids: np.ndarray, n: int) -> None:
@@ -54,7 +45,7 @@ class Slopes:
 
     def delta(self, z: np.ndarray, ids: np.ndarray) -> np.ndarray:
         _check_ids(ids,len(z))
-        return np.einsum("ij,ij->i",z,self.combined()[ids]).clip(-.24,.24)
+        return np.einsum("ij,ij->i",z,self.combined()[ids]).clip(-DELTA_CLIP, DELTA_CLIP)
 
 
 class Training:
@@ -77,12 +68,10 @@ class Training:
             raise ValueError("invalid training data")
 
     def transform(self, x: np.ndarray) -> np.ndarray:
-        return np.nan_to_num((x-self.mean)/self.scale).clip(-3.,3.)
+        return np.nan_to_num((x-self.mean)/self.scale).clip(-Z_CLIP, Z_CLIP)
 
-    def fit(self, sector_l2: float | None, product_l2: float | None) -> Slopes:
-        """Joint Newton updates; a missing penalty disables the corresponding layer."""
-        if any(p is not None and (not np.isfinite(p) or p<=0) for p in (sector_l2,product_l2)):
-            raise ValueError("use positive penalties or None to omit a layer")
+    def fit(self) -> Slopes:
+        """Joint Newton updates with market, sector and product penalties."""
         n, k = len(ROOTS), self.z.shape[1]
         b = np.zeros((n,k))
         for _ in range(40):
@@ -96,20 +85,14 @@ class Training:
                 z = self.z[rows]
                 blocks[j,:,:k] = (z.T*w[rows])@z
                 blocks[j,:,k] = z.T@rhs[rows]
-            if product_l2 is not None:
-                blocks, prod_map = _reduce_blocks(blocks,product_l2)
+            blocks, prod_map = _reduce_blocks(blocks,PRODUCT_L2)
             groups = np.zeros((len(SECTORS),k,k+1))
             np.add.at(groups,PARENT,blocks)
-            if sector_l2 is not None:
-                groups, sector_map = _reduce_blocks(groups,sector_l2)
+            groups, sector_map = _reduce_blocks(groups,SECTOR_L2)
             full = groups.sum(axis=0)
             market = np.linalg.solve(full[:,:k]+MARKET_L2*np.eye(k),full[:,-1])
-            sector = np.zeros((len(SECTORS),k))
-            if sector_l2 is not None:
-                sector = _expand(np.broadcast_to(market,sector.shape),sector_map)
-            product = np.zeros_like(b)
-            if product_l2 is not None:
-                product = _expand(market+sector[PARENT],prod_map)
+            sector = _expand(np.broadcast_to(market,(len(SECTORS),k)),sector_map)
+            product = _expand(market+sector[PARENT],prod_map)
             slopes = Slopes(market,sector,product)
             next_b = slopes.combined()
             if np.max(np.abs(next_b-b))<1e-10:

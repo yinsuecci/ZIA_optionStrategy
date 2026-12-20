@@ -1,4 +1,4 @@
-"""Soft-KL expiry distribution, frozen factor correction and smooth Esscher tilt."""
+"""Commodity Soft-KL expiry law with hierarchical correction and Esscher tilt."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -11,7 +11,7 @@ from scipy.special import expit, logit, logsumexp, ndtr, softmax
 from .daily import MAX_GAP
 from .factors import MODEL, factor_adjustment, get_parameters
 
-SCHEMA_VERSION = "1.0.0"
+SCHEMA_VERSION = "2.0.0"
 PROJECT_NAME = "commodity-option-terminal-distribution"
 _SHANGHAI_TZ = timezone(timedelta(hours=8))
 VALID_TERMS = ("short", "main", "medium", "long")
@@ -216,8 +216,7 @@ def _parse_and_solve_base(
     k_arr, call_arr, bid_arr, ask_arr = np.asarray(legs, float).T
     (x, q), audit = solve_soft_kl(k_arr, call_arr.astype(bool), bid_arr, ask_arr, sd)
 
-    # The commodity VWAP horizon approximation is not used on the BTC clock.
-    y = x.copy() if snapshot["symbol"] == "BTC" else np.exp(np.log(x) * np.sqrt(1.0 - 2.0 / (3.0 * h)))
+    y = np.exp(np.log(x) * np.sqrt(1.0 - 2.0 / (3.0 * h)))
     y *= f / (np.diff(q) @ ((y[1:] + y[:-1]) / 2.0))
     expected = float(np.diff(q) @ ((y[1:] + y[:-1]) / 2.0))
     if not (abs(expected / f - 1.0) < 1e-11 and (np.diff(y) > 0.0).all() and (np.diff(q) >= 0.0).all()):
@@ -296,45 +295,26 @@ def _tilt_cdf(x: np.ndarray, c: np.ndarray, forward: float, target: float) -> tu
 def _check_vintage(snapshot: dict[str, Any], profile: dict[str, Any]) -> None:
     symbol = profile["symbol"]
     contract = snapshot["future"].split(".")[-1].upper()
-    btc = symbol == "BTC"
+    if not (contract.startswith(symbol) and contract[len(symbol):].isdigit()):
+        raise ValueError("symbol and futures contract do not match")
     asof = _timestamp(snapshot["asof"])
-    if btc:
-        if not (contract == "BTC" or contract.startswith(("BTC-", "BTC_"))
-                or (contract.startswith("BTC") and contract[3:].isdigit())):
-            raise ValueError("BTC symbol and future do not match")
-        utc = asof.astimezone(timezone.utc)
-        cut = int(utc.strftime("%Y%m%d"))
-        if utc <= _timestamp(profile["known_at"]):
-            raise ValueError("asof predates the availability of BTC parameters")
-        horizon = _timestamp(snapshot["expiry"]) - utc
-        if (utc.hour, utc.minute, utc.second, utc.microsecond) != (8, 0, 0, 0) or horizon != timedelta(days=snapshot["sessions"]):
-            raise ValueError("BTC requires exact 08:00 UTC to 08:00 UTC tenors")
-    else:
-        if not (contract.startswith(symbol) and contract[len(symbol):].isdigit()):
-            raise ValueError("symbol and futures contract do not match")
-        cut = int((asof.astimezone(_SHANGHAI_TZ) - timedelta(days=profile["lag"])).strftime("%Y%m%d"))
-        if cut < max(profile["known"], 20241231):
-            raise ValueError("forecast predates frozen parameters")
-        days = (_timestamp(snapshot["expiry"]).astimezone(_SHANGHAI_TZ).date()
-                - asof.astimezone(_SHANGHAI_TZ).date()).days
-        bucket = "short" if days <= 4 else "main" if days <= 45 else "medium" if days <= 120 else "long"
-        if snapshot["term"] != bucket:
-            raise ValueError("term must match the commodity calendar-day bucket")
+    day = asof.astimezone(_SHANGHAI_TZ).date()
+    cut = int((day - timedelta(days=profile["lag"])).strftime("%Y%m%d"))
+    if cut < profile["known"]:
+        raise ValueError("forecast predates frozen parameters")
+    days = (_timestamp(snapshot["expiry"]).astimezone(_SHANGHAI_TZ).date() - day).days
+    bucket = "short" if days <= 4 else "main" if days <= 45 else "medium" if days <= 120 else "long"
+    if snapshot["term"] != bucket:
+        raise ValueError("term must match the commodity calendar-day bucket")
     if type(snapshot.get("feature_cut")) is not int or snapshot["feature_cut"] != cut:
         raise ValueError(f"wrong feature_cut, expected {cut}")
     for key in ("features_known_at", "daily_known_at"):
         observed = _timestamp(snapshot[key])
-        if observed >= asof:
+        lag = (day - observed.astimezone(_SHANGHAI_TZ).date()).days
+        if observed >= asof or lag < profile["lag"]:
             raise ValueError(f"future feature vintage in {key}")
-        if btc:
-            if asof-observed > timedelta(hours=1):
-                raise ValueError(f"stale BTC hourly vintage in {key}")
-        else:
-            lag = (asof.astimezone(_SHANGHAI_TZ).date() - observed.astimezone(_SHANGHAI_TZ).date()).days
-            if lag < profile["lag"]:
-                raise ValueError(f"future feature vintage in {key}")
-            if lag > profile["lag"] + MAX_GAP:
-                raise ValueError(f"stale daily vintage in {key}")
+        if lag > profile["lag"] + MAX_GAP:
+            raise ValueError(f"stale daily vintage in {key}")
 
 
 def _distribution_moments(x: np.ndarray, cdf: np.ndarray) -> dict[str, float]:
@@ -492,27 +472,23 @@ def predict_distribution(snapshot: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("a futures contract identifier is required")
     factors = factor_adjustment(symbol, snapshot["features"], snapshot["sessions"], snapshot["term"])
     _check_vintage(snapshot, profile)
-    btc = symbol == "BTC"
     x, q_base, f, df, sessions, clean_quotes, solver_audit = _parse_and_solve_base(snapshot)
-    # BTC supervision uses the last spot close, not the futures price.
-    threshold = _positive(snapshot["spot"], "spot") if btc else f
     prior_up = float(1.0 - np.interp(f, x, q_base))
-    threshold_up = float(1.0 - np.interp(threshold, x, q_base))
     prior_mean = float(np.diff(q_base) @ ((x[:-1] + x[1:]) / 2.0))
     delta_logit = factors["delta_logit"]
     if delta_logit != 0.0:
-        if not 0 < threshold_up < 1:
+        if not 0 < prior_up < 1:
             raise ValueError("adjustment threshold outside the probability support")
-        target = float(expit(logit(threshold_up) + delta_logit))
-        cdf_post, tilt_audit = _tilt_cdf(x, q_base, threshold, target)
+        target = float(expit(logit(prior_up) + delta_logit))
+        cdf_post, tilt_audit = _tilt_cdf(x, q_base, f, target)
     else:
         cdf_post = q_base
         tilt_audit = dict(eta=0.0, kl=0.0, residual=0.0)
     adjusted = tilt_audit["eta"] != 0.0
-    measure = "futures_directional" if adjusted else ("risk_neutral" if btc else "risk_neutral_vwap")
-    model_label = "Soft-KL" if btc else "Soft-KL + VWAP 2/3"
+    measure = "futures_directional" if adjusted else "risk_neutral_vwap"
+    model_label = "Soft-KL + VWAP 2/3"
     if adjusted:
-        model_label += " + extended_global (Esscher)"
+        model_label += f" + {MODEL} (Esscher)"
 
     # 3. Discrete grid & summary statistics
     bin_mid = 0.5 * (x[:-1] + x[1:])
@@ -538,8 +514,9 @@ def predict_distribution(snapshot: dict[str, Any]) -> dict[str, Any]:
         project=PROJECT_NAME,
         metadata=dict(
             future=snapshot["future"],
-            symbol=snapshot.get("symbol"),
-            term=snapshot.get("term"),
+            symbol=symbol,
+            sector=profile["sector"],
+            term=snapshot["term"],
             asof=snapshot["asof"],
             expiry=snapshot["expiry"],
             forward=f,
@@ -550,9 +527,9 @@ def predict_distribution(snapshot: dict[str, Any]) -> dict[str, Any]:
             direction_mode=MODEL,
             resolved_direction_model=MODEL,
             parameter_source=profile["source"],
-            adjustment_threshold=threshold,
-            short_fallback=factors["status"] == "disabled_horizon",
-            lag=0 if btc else profile["lag"],
+            parameter_known=profile["known"],
+            adjustment_threshold=f,
+            lag=profile["lag"],
             tilt="esscher" if adjusted else "none",
             directional_adjustment=adjusted,
             delta_logit=delta_logit,
@@ -581,8 +558,8 @@ def predict_distribution(snapshot: dict[str, Any]) -> dict[str, Any]:
         option_valuation=valuation,
         audit=dict(
             factors=factors,
-            threshold_prior_up=threshold_up,
-            threshold_posterior_up=float(1.-np.interp(threshold, x, cdf_post)),
+            threshold_prior_up=prior_up,
+            threshold_posterior_up=up_prob,
             solver=solver_audit,
             tilt=tilt_audit,
             n_quotes=len(clean_quotes),
