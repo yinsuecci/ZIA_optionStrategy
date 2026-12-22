@@ -38,7 +38,8 @@ def available_symbols() -> tuple[str, ...]:
 
 def validate_profile(symbol: str, profile: dict[str, Any]) -> None:
     fit = profile["fit"]
-    if (profile["model"] != MODEL or profile["symbol"] != symbol or profile["source"] != SOURCE
+    if (fit.get("short_policy") != "q" or fit.get("training_terms") != "all"
+            or profile["model"] != MODEL or profile["symbol"] != symbol or profile["source"] != SOURCE
             or profile["sector"] != SECTOR[symbol] or tuple(profile["names"]) != NAMES
             or profile["z_clip"] != Z_CLIP or profile["delta_clip"] != DELTA_CLIP
             or profile["lag"] != 1 or profile["known"] != fit["through"]
@@ -51,7 +52,7 @@ def validate_profile(symbol: str, profile: dict[str, Any]) -> None:
     matrix = np.asarray([profile["mean"], profile["scale"], profile["weights"],
                          *(parts[k] for k in LAYERS)], dtype=float)
     if (matrix.shape != (6, len(NAMES)) or not np.isfinite(matrix).all()
-            or (matrix[1] <= 0).any() or np.any(matrix[2:, 22:25] != 0)
+            or (matrix[1] <= 0).any()
             or not np.allclose(matrix[2], matrix[3:].sum(axis=0), rtol=0., atol=1e-12)):
         raise ValueError(f"invalid hierarchical coefficients: {symbol}")
 
@@ -77,6 +78,8 @@ def factor_adjustment(symbol: str, features: dict[str, float | None], sessions: 
     profile = get_parameters(symbol)
     if type(sessions) is not int or sessions < 1 or term not in ("short", "main", "medium", "long"):
         raise ValueError("invalid sessions or term")
+    if isinstance(features, dict) and "carry_roll_yield" not in features:
+        features = dict(features, carry_roll_yield=None)
     if not isinstance(features, dict) or set(features) != set(NAMES[:-2]):
         raise ValueError("feature keys must match the input factors exactly")
     for key, v in features.items():
@@ -88,6 +91,7 @@ def factor_adjustment(symbol: str, features: dict[str, float | None], sessions: 
     layers = {key: float(z @ profile["components"][key]) for key in LAYERS}
     delta = float(np.clip(sum(layers.values()), -DELTA_CLIP, DELTA_CLIP))
     active = bool(np.any(np.isfinite(raw[:-2]) & (weights[:-2] != 0)))
-    return dict(status="active" if active else "missing_factors", raw_delta_logit=delta,
-                delta_logit=delta if active else 0.0, layer_logits=layers,
+    status = "short_gated" if term == "short" else "active" if active else "missing_factors"
+    return dict(status=status, raw_delta_logit=delta,
+                delta_logit=delta if status == "active" else 0.0, layer_logits=layers,
                 contributions=dict(zip(NAMES, (z*weights).tolist(), strict=True)))

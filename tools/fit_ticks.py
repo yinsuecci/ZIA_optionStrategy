@@ -6,7 +6,8 @@ from hashlib import sha256
 import json
 from pathlib import Path
 import sys
-from tempfile import TemporaryDirectory
+from contextlib import ExitStack
+from tempfile import NamedTemporaryFile
 from typing import Any
 
 import numpy as np
@@ -16,13 +17,14 @@ from scipy.special import logit
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from model.daily import NAMES
+from model.daily import MARKET, NAMES
 from model.factors import DELTA_CLIP, DIRECTORY, MODEL, SOURCE, Z_CLIP, validate_profile
 from tools.hierarchy import MARKET_L2, PARENT, PRODUCT_L2, ROOTS, SECTOR, SECTOR_L2, Training
 from tools.tick_inputs import KEY, build
 
 BOOKS = ROOT / ".private/tick_fit/books.parquet"
-FACTORS = [name for name in NAMES if not name.startswith("cs_")]
+BASE_FACTORS = [name for name in NAMES if name not in MARKET]
+FACTORS = [*BASE_FACTORS,*MARKET]
 MIN_ROLL = 5
 
 
@@ -80,7 +82,7 @@ def crps(x: np.ndarray, cdf: np.ndarray, y: float) -> float:
 
 
 def expand(values: np.ndarray, default: float = 0.) -> list[float]:
-    # Keep the public input layout. The three unused cross-market rank slots have zero slope.
+    # Map the replay design order back to the public input layout.
     by_name = dict(zip(FACTORS, values.tolist(), strict=True))
     return [by_name.get(name, default) for name in NAMES]
 
@@ -103,7 +105,7 @@ def profiles(panel: Panel) -> dict[str, dict[str, Any]]:
             weights=expand(combined[idx]), z_clip=Z_CLIP, delta_clip=DELTA_CLIP,
             components=dict(market=expand(slopes.market), sector=expand(slopes.sector[PARENT[idx]]),
                             product=expand(slopes.product[idx])),
-            fit=dict(rows=len(local), settlement_dates=local.end.nunique(), last_expiry=int(local.end.max()),
+            fit=dict(training_terms='all', short_policy='q', rows=len(local), settlement_dates=local.end.nunique(), last_expiry=int(local.end.max()),
                      last_ready=int(local.ready.max()), market_rows=len(data), through=through,
                      l2=dict(market=MARKET_L2, sector=SECTOR_L2, product=PRODUCT_L2),
                      input_digest=digest),
@@ -120,14 +122,17 @@ def main() -> None:
     fitted = profiles(panel)
     DIRECTORY.mkdir(exist_ok=True, parents=True)
     # Validate and serialize every profile before replacing any installed parameter.
-    with TemporaryDirectory(dir=DIRECTORY) as tmp:
+    # Stage beside the targets so files inherit the deployment directory ACL on Windows.
+    with ExitStack() as cleanup:
+        staged: dict[str, Path] = {}
         for symbol, profile in fitted.items():
-            path = Path(tmp) / f"{symbol}.json"
-            path.write_text(json.dumps(profile, indent=2, ensure_ascii=False, allow_nan=False) + "\n",
-                            encoding="utf-8", newline="\n")
-        for symbol in fitted:
-            path = Path(tmp) / f"{symbol}.json"
-            path.replace(DIRECTORY / path.name)
+            with NamedTemporaryFile(dir=DIRECTORY, delete=False, mode='w', encoding='utf-8', newline='\n') as tmp:
+                staged[symbol] = Path(tmp.name)
+                cleanup.callback(staged[symbol].unlink, missing_ok=True)
+                json.dump(profile, tmp, indent=2, ensure_ascii=False, allow_nan=False)
+                tmp.write('\n')
+        for symbol, path in staged.items():
+            path.replace(DIRECTORY / f'{symbol}.json')
     print(f"{MODEL}: {len(fitted)} products, {len(panel.data)} settled books, through {panel.ready[-1]}")
 
 

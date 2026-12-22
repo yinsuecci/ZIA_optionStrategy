@@ -1,4 +1,4 @@
-"""Single-root daily inputs for both fitting and inference. No cross-commodity data."""
+"""Daily inputs and same-session market ranks shared by fitting and inference."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -7,14 +7,17 @@ import re
 from typing import Mapping, Sequence
 
 import numpy as np
+from scipy.stats import rankdata
 
 NAMES = (
     "carry", "basis_mom_20", "basis_mom_60", "tsmom_5", "tsmom_20", "tsmom_60",
     "dist_52w_high", "close_settle_gap", "good_bad_rv_diff", "oi_chg_20", "vol_oi_ratio",
     "carry_vol", "tsmom_5_vol", "tsmom_20_vol", "tsmom_60_vol", "curve_curv",
     "front_oi_share", "oi_term_slope", "vol_ratio", "volume_shift", "down_share", "range_pos",
-    "cs_carry_rank", "cs_basis_mom_60_rank", "cs_dist_52w_rank", "log_h", "is_short",
+    "cs_carry_rank", "cs_basis_mom_60_rank", "cs_dist_52w_rank", "carry_roll_yield",
+    "log_h", "is_short",
 )
+MARKET = NAMES[22:-2]
 History = Mapping[str, Sequence[Mapping[str, str | float]]]
 MAX_GAP = 12
 
@@ -132,16 +135,58 @@ def feature_matrix(p: Panel, i: np.ndarray, j: np.ndarray) -> tuple[np.ndarray, 
         x[:,20] = 2.*np.where(returns<0,sq,0.).sum(axis=1)/variance-1.
         low = prices[:,1:].min(axis=1)
         x[:,21] = 2.*(front-low)/(prices[:,1:].max(axis=1)-low)-1.
-    # cs_* columns remain absent by construction, including for new data.
+    x[:,25] = front_roll(p,i)
     x[~np.isfinite(x)] = np.nan
     return x,rv
 
 
-def futures_features(symbol: str, contract: str, history: History, feature_cut: int) -> dict[str,float | None]:
-    """Build the 25 input fields from one product's OHLC, volume, OI and settlement bars."""
+def front_roll(p: Panel, i: np.ndarray) -> np.ndarray:
+    liquid = p.good[i] & (p.interest[i]>0)
+    both = liquid.sum(axis=1)>=2
+    out = np.full(len(i),np.nan)
+    if both.any():
+        a,b = np.argsort(np.where(liquid[both],p.month,np.inf),axis=1)[:,:2].T
+        t = i[both]
+        out[both] = 12*np.log(p.close[t,a]/p.close[t,b])/(p.month[b]-p.month[a])
+    return out
+
+
+def market_inputs(p: Panel, dates: np.ndarray) -> np.ndarray:
+    """One volume leader per root per exact session; never forward fill."""
+    out = np.full((len(dates),3),np.nan)
+    i = p.day.searchsorted(dates).clip(max=len(p.day)-1)
+    eligible = p.ready[i] & (p.interest[i]>0)
+    use = eligible.any(axis=1) & (p.day[i]==dates)
+    if use.any():
+        lead = np.where(eligible[use],p.volume[i[use]],-1).argmax(axis=1)
+        x,_ = feature_matrix(p,i[use],lead)
+        out[use] = x[:,[0,2,6]]
+    return out
+
+
+def market_ranks(values: np.ndarray) -> np.ndarray:
+    """Rank across roots (axis zero), using average ties and neutral missing z-scores."""
+    count = np.isfinite(values).sum(axis=0)
+    return (rankdata(values,axis=0,nan_policy="omit")-1)/np.where(count>1,count-1,np.nan)-.5
+
+
+def futures_features(symbol: str, contract: str, history: History, feature_cut: int,
+                     *, peers: Mapping[str,History] | None = None) -> dict[str,float | None]:
+    """Pass all available supported histories in peers to reproduce market ranks."""
     panel = make_panel(symbol,history,feature_cut)
     if date.fromisoformat(str(feature_cut)).toordinal()-panel.ordinal[-1] > MAX_GAP:
         raise ValueError("stale daily history at feature cutoff")
     j = panel.codes.index(contract)
     x,_ = feature_matrix(panel,np.array([len(panel.day)-1]),np.array([j]))
+    if peers:
+        from .factors import SECTOR
+        if set(peers)-set(SECTOR):
+            raise ValueError("unsupported peer")
+        day = panel.day[-1:]
+        inputs = [market_inputs(panel,day)]
+        for root,bars in peers.items():
+            if root != symbol and any(int(str(b["d"]).replace("-","")) <= day[0]
+                                      for rows in bars.values() for b in rows):
+                inputs.append(market_inputs(make_panel(root,bars,int(day[0])),day))
+        x[0,22:25] = market_ranks(np.stack(inputs))[0,0]
     return {k:float(v) if np.isfinite(v) else None for k,v in zip(NAMES[:-2],x[0],strict=True)}

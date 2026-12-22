@@ -40,6 +40,11 @@
         "parameter_known",
         "adjustment_threshold"
       ],
+      "if": { "properties": { "term": { "const": "short" } } },
+      "then": { "properties": {
+        "directional_adjustment": { "const": false }, "delta_logit": { "const": 0 },
+        "tilt": { "const": "none" }, "measure": { "const": "risk_neutral_vwap" }
+      } },
       "properties": {
         "symbol": {
           "enum": [
@@ -106,13 +111,14 @@
       "required": ["solver", "tilt", "n_quotes", "bin_prob_sum", "factors"],
       "properties": {
         "factors": {
+          "description": "Directional hierarchy including three centered market ranks and front/next carry_roll_yield. Missing inputs contribute zero; short terms always use Q.",
           "type": "object",
           "required": ["status", "delta_logit", "layer_logits"],
           "properties": {
-            "status": { "enum": ["active", "missing_factors"] },
+            "status": { "enum": ["active", "missing_factors", "short_gated"] },
             "delta_logit": { "type": "number", "minimum": -0.24, "maximum": 0.24 },
             "layer_logits": {
-              "description": "Per-layer logit contributions before clipping and missing-factor fallback.",
+              "description": "Per-layer logit contributions before clipping and short-term or missing-factor fallback.",
               "type": "object",
               "required": ["market", "sector", "product"],
               "maxProperties": 3,

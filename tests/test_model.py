@@ -76,7 +76,7 @@ class SingleModel(unittest.TestCase):
                 self.assertEqual(layers["sector"], sectors.setdefault(p["sector"], layers["sector"]))
                 combined = np.sum([layers["market"], layers["sector"], layers["product"]], axis=0)
                 np.testing.assert_allclose(combined, p["weights"], rtol=0., atol=1e-12)
-                self.assertEqual(p["weights"][22:25], [0.,0.,0.])
+                self.assertTrue(all(w != 0 for w in p["weights"][22:26]))
         self.assertEqual(len(sectors), 10)
         self.assertEqual(len({tuple(v) for v in sectors.values()}), len(sectors))
 
@@ -96,6 +96,21 @@ class SingleModel(unittest.TestCase):
         self.assertEqual(before, futures_features("AU","AU2606",{"AU2606": bars},cut))
         self.assertAlmostEqual(before["tsmom_5"],np.log(123/118))
         self.assertIsNone(before["cs_carry_rank"])
+        legacy = before.copy()
+        legacy.pop("carry_roll_yield")
+        self.assertEqual(factor_adjustment("AU",legacy,10,"main"),
+                         factor_adjustment("AU",before,10,"main"))
+        higher = [dict(b,c=b["c"]+1) for b in bars]
+        own = {"AU2606":bars,"AU2608":higher}
+        peer = {"AG2606":higher,"AG2608":bars}
+        observed = futures_features("AU","AU2608",own,cut,peers={"AG":peer})
+        self.assertIsNone(observed["carry"])
+        self.assertAlmostEqual(observed["carry_roll_yield"],6*np.log(123/124))
+        self.assertEqual(observed["cs_carry_rank"],-.5)
+        peer["AG2606"][-1]["c"] = 1e6
+        self.assertEqual(observed,futures_features("AU","AU2608",own,cut,peers={"AG":peer}))
+        stale = {k:v[:-2] for k,v in peer.items()}
+        self.assertIsNone(futures_features("AU","AU2608",own,cut,peers={"AG":stale})["cs_carry_rank"])
         with self.assertRaises(ValueError):
             futures_features("AU","AU2606",{"AU2606": bars, "AG2606": bars},cut)
         with self.assertRaises(ValueError):
@@ -138,7 +153,16 @@ class SingleModel(unittest.TestCase):
             predict_distribution(dict(s,term="short"))
         expiry = datetime.fromisoformat(s["asof"]) + timedelta(days=4)
         short = dict(s,term="short",sessions=4,expiry=expiry.isoformat())
-        self.assertEqual(predict_distribution(short)["metadata"]["term"], "short")
+        gated = predict_distribution(short)
+        self.assertEqual(gated['audit']['factors']['status'], 'short_gated')
+        self.assertNotEqual(gated['audit']['factors']['raw_delta_logit'], 0.)
+        self.assertEqual(gated['metadata']['delta_logit'], 0.)
+        self.assertEqual(gated['metadata']['tilt'], 'none')
+        self.assertEqual(gated['metadata']['measure'], 'risk_neutral_vwap')
+        self.assertEqual(gated['grid'], predict_distribution(dict(short, features=empty))['grid'])
+        self.assertAlmostEqual(gated['summary']['mean'], short['forward'], places=11)
+        main = dict(short, term='main', expiry=(expiry + timedelta(days=1)).isoformat())
+        self.assertTrue(predict_distribution(main)['metadata']['directional_adjustment'])
 
     def test_numerics(self) -> None:
         s = make_book()

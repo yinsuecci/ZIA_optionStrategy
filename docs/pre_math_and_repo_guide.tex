@@ -1,0 +1,256 @@
+\documentclass[10.5pt,a4paper]{article}
+
+\usepackage[margin=2.0cm]{geometry}
+\usepackage{xeCJK}
+\usepackage{fontspec}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{booktabs,array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{hyperref}
+\usepackage{enumitem}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{tcolorbox}
+\tcbuselibrary{skins,breakable}
+
+% Clean native Windows fonts
+\setmainfont{Cambria}
+\setsansfont{Calibri}
+\setmonofont{Consolas}
+\setCJKmainfont[BoldFont=SimHei]{SimSun}
+\setCJKsansfont{Microsoft YaHei}
+\setCJKmonofont{SimHei}
+
+\definecolor{navy}{HTML}{0F172A}
+\definecolor{teal}{HTML}{0D9488}
+\definecolor{slate}{HTML}{475569}
+\definecolor{softbg}{HTML}{F8FAFC}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=navy,
+  urlcolor=teal,
+  pdftitle={商品期权到期分布模型：仓库全景、数学主线与评测},
+}
+
+\titleformat{\section}{\large\bfseries\sffamily\color{navy}}{\thesection}{0.5em}{}[\vspace{1pt}\titlerule]
+\titleformat{\subsection}{\normalsize\bfseries\sffamily\color{navy}}{\thesubsection}{0.4em}{}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\footnotesize\color{slate}\sffamily 商品期权到期分布模型：仓库全景、数学主线与评测}
+\fancyhead[R]{\footnotesize\color{slate}\sffamily \texttt{ZIA\_optionStrategy}}
+\fancyfoot[C]{\footnotesize\color{slate}\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\figurename}{图}
+\renewcommand{\tablename}{表}
+
+\newtcolorbox{mathbox}[1]{
+  colback=softbg,
+  colframe=navy,
+  coltitle=white,
+  fonttitle=\bfseries\sffamily\small,
+  title=#1,
+  boxrule=0.6pt,
+  arc=2pt,
+  left=8pt,right=8pt,top=5pt,bottom=5pt,
+  breakable
+}
+
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{4pt}
+\renewcommand{\arraystretch}{1.18}
+
+\begin{document}
+
+\begin{center}
+  {\LARGE\bfseries\sffamily\color{navy} 商品期权到期分布模型：仓库全景、数学主线与评测}\\[4pt]
+  {\small\color{slate} 训练区间：2018-06 至 2026-05（46 品种 / 4,141 盘口）\quad|\quad 样本外验证：2025-01 至 2026-02（45 品种 / 78 到期日 / 1,101 盘口）}
+\end{center}
+
+%======================================================================
+\section{这个仓库一共干了什么（工程全景）}
+%======================================================================
+
+本仓库负责单品种期权策略的前半段：\textbf{原始行情 $\to$ 因子计算 $\to$ 到期价格物理分布 $\to$ 对接下游对数效用优化器}。全部模块与产出物如下：
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}p{3.9cm}p{2.2cm}p{5.1cm}p{4.8cm}@{}}
+\toprule
+\textbf{模块 / 目录} & \textbf{阶段} & \textbf{核心功能} & \textbf{关键输入 $\to$ 输出} \\
+\midrule
+\texttt{statistics/option\_ticks/} & 0. 原始数据 & 46 个国内商品期货与期权的 Tick 及合约日线 & 原始行情归档（只读，不修改） \\
+\texttt{tools/tick\_books.py} & 1. 数据清洗 & 提取每日 14:55 有效盘口，剔除过期 $>120\text{s}$、倒挂及宽价差 $>25\%$ 脏报价，批量求底座 $\mathbb{Q}$ & 原始 Tick $\to$ \texttt{books.parquet}（4,195 盘口） \\
+\texttt{model/daily.py}\newline\texttt{tools/tick\_inputs.py} & 2. 因子工程 & 严格按 \texttt{lag=1}（昨日收盘）构造 28 维特征（含 46 品种横截面排名 \texttt{cs\_*} 与近远月展期收益） & 期货日线 $\to$ 28 维因果特征矩阵 \\
+\texttt{tools/hierarchy.py}\newline\texttt{tools/fit\_ticks.py} & 3. 离线训练 & 仅用已结算释放标签（\texttt{ready < day}），以块 Schur 补牛顿法联合拟合三层分层多任务逻辑回归 & 4,141 已结算盘口 $\to$ 46 份冻结参数 \texttt{model/parameters/*.json} \\
+\texttt{model/engine.py}\newline\texttt{model/factors.py}\newline\texttt{model/cli.py} & 4. 在线推理 & 实时盘口 $\to$ Soft-KL 底座 $\to$ VWAP $2/3$ 收缩 $\to$ 短期限门控与因子修正 $\to$ 有界 Esscher 倾斜 & \texttt{input.json} $\to$ 1,200 情景分布 \texttt{output.json}（符合 \texttt{schemas/} 契约） \\
+\texttt{tools/hierarchy\_replay.py}\newline\texttt{tools/round3.py, round4.py} & 5. 样本外评测 & 63 个历史截点零前视滚动重训，计算 CRPS、收益率 NLL、Brier、到期日聚类 95\% CI 及 10 bp 经济回测 & 消融表、PIT/尾部诊断、\texttt{hierarchical\_oos.png} \\
+\texttt{examples/} \& \texttt{tests/} & 6. 交付联调 & 提供标准样例、最小对数效用（Kelly）优化器对接 Demo 及 15 项自动化单元测试 & 15/15 测试全绿，直接交付合作方联调 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{mathbox}{大一数学前置速查（全文仅用这 4 条工具）}
+\begin{enumerate}[leftmargin=1.5em,itemsep=1pt,topsep=1pt]
+  \item \textbf{期权定价与双测度}：市场价格是风险中性测度 $\mathbb{Q}$ 下的折现期望 $\text{Call}(K)=D\,\mathbb{E}_{\mathbb{Q}}[(S_T-K)_+]$，满足无套利鞅条件 $\mathbb{E}_{\mathbb{Q}}[S_T]=F$；但 $\mathbb{Q}$ 混入了市场风险溢价，需要结合期货因子修正为真实物理分布 $\mathbb{P}$。
+  \item \textbf{KL 散度（相对熵）}：$\mathrm{KL}(w\|p_0)=\sum_m w_m \ln(w_m/p_{0,m})\ge 0$，衡量两条分布的距离。最小化 KL = 在满足约束下对原分布改动最小。
+  \item \textbf{拉格朗日乘子法}：带约束 $\min f(w)\text{ s.t. } g(w)=0$ 转化为求 $\mathcal{L}(w,\nu)=f(w)+\nu g(w)$ 偏导数为 0。
+  \item \textbf{Logit 与 Sigmoid}：$\operatorname{logit}(p)=\ln\frac{p}{1-p}\in(-\infty,+\infty)$ 把概率映射到实数轴做加减，再经 $\sigma(z)=\frac{1}{1+e^{-z}}\in(0,1)$ 映射回合法概率。
+\end{enumerate}
+\end{mathbox}
+
+%======================================================================
+\section{完整数学主线（四步串联：盘口 $\mathbb{Q} \to$ 物理分布 $\mathbb{P} \to$ 优化器）}
+%======================================================================
+
+\begin{center}
+  \textbf{数学主线总览：}\quad
+  $\underbrace{\text{买卖盘口 } [b_i, a_i]}_{\text{输入}}
+  \xrightarrow[\text{Soft-KL 对偶}]{\text{步骤 1}}
+  Q(x)
+  \xrightarrow[\text{VWAP } 2/3]{\text{步骤 2}}
+  Q_{\text{vwap}}(y)
+  \xrightarrow[\text{三层逻辑回归 + 门控}]{\text{步骤 3}}
+  p_P^{\text{target}}
+  \xrightarrow[\text{有界 Esscher}]{\text{步骤 4}}
+  \underbrace{P(y)}_{\text{1,200 情景}}
+  \longrightarrow \max \mathbb{E}_P[\ln W]$
+\end{center}
+
+\subsection{步骤 1：Soft-KL ($\lambda=1$) 从期权盘口反推无套利底座 $\mathbb{Q}$}
+
+\textbf{归一化与核混合表示}：以当日远期价 $F$ 和折现因子 $D$ 将行权价与买卖价无量纲化：$k_i=K_i/F,\; b_i=\text{bid}_i/(FD),\; a_i=\text{ask}_i/(FD)$，总隐波 $\sigma=\text{sd}$。在 $[-5\sigma,+5\sigma]$ 上放置 $G$ 个对数正态核（中心 $c_m$，带宽 $bw=\sigma/4$），每个核的看涨期权有解析解，故混合权重 $w\in\Delta^{G-1}$ 对应的期权定价为线性矩阵乘法 $(Aw)_i$（已用看跌-看涨平价扣去内在价值偏移 $\delta_i$ 并按价差尺度 $s_i$ 缩放）。
+
+\textbf{原问题}：以正态先验 $p_0$ 为基准，在严格保鞅 $c^\top w=1$ 下，最小化 KL 散度加上超出买卖价区间的二次软惩罚：
+\begin{equation}
+  \min_{w\ge 0,\; \mathbf{1}^\top w=1,\; c^\top w=1}\;
+  \sum_{m=1}^{G} w_m\ln\frac{w_m}{p_{0,m}}
+  + \frac{1}{2}\sum_{i=1}^{L}\Big[\big((Aw)_i - r_{+,i}\big)_+^2 + \big(-(Aw)_i - r_{-,i}\big)_+^2\Big].
+\end{equation}
+
+\textbf{大一微积分对偶推导}：引入非负松弛变量与乘子 $v=(v_+, v_-, \nu)$（$v_\pm\ge 0$），令 $M=[A^\top,-A^\top,(c-\mathbf{1})/\sigma]^\top$。对 $w_m$ 求偏导令其为 0：
+\[
+  \frac{\partial \mathcal{L}}{\partial w_m} = \ln\frac{w_m}{p_{0,m}} + 1 + (v^\top M)_m + \alpha = 0
+  \;\Longrightarrow\;
+  w^*(v) = \operatorname{softmax}(\ln p_0 - v^\top M) > 0.
+\]
+代回拉格朗日函数即得无负概率、光滑严格凸的对偶问题：
+\begin{equation}
+  \min_{v_+,v_-\ge 0,\;\nu\in\mathbb{R}}\;
+  \mathcal{D}(v) = \ln\!\left(\sum_{m=1}^{G} p_{0,m} e^{-(v^\top M)_m}\right) + r^\top v + \frac{1}{2}\big(\|v_+\|_2^2 + \|v_-\|_2^2\big).
+\end{equation}
+求解器先用 \texttt{L-BFGS-B} + 阻尼牛顿法求 $v^*$，再用 \texttt{brentq} 精修 $\nu$，保证对偶间隙 $<10^{-6}$、鞅误差 $<10^{-11}$，最终在 $[-8\sigma,+8\sigma]$ 生成 1,201 节点单调 CDF $Q(x)$。
+
+\subsection{步骤 2：商品交割均价（VWAP 2/3）保鞅收缩}
+
+国内商品期货最后交易日按全天成交量加权均价结算。对连续随机游走 $B_t$，区间 $[0,1]$ 上均值 $\int_0^1 B_t\,dt$ 的方差为 $\frac{1}{3}$（比期末瞬时方差 $1$ 少 $\frac{2}{3}$）。剩余 $h$ 个交易日时，总方差收缩因子为 $1-\frac{2}{3h}$，对网格做保鞅对数压缩：
+\begin{equation}
+  \tilde{y}_j = \exp\!\left(\ln x_j \cdot \sqrt{1 - \frac{2}{3h}}\right), \qquad
+  y_j = \tilde{y}_j \cdot \frac{F}{\mathbb{E}_Q[\tilde{y}]} \quad\Longrightarrow\quad \mathbb{E}_Q[Y] = F.
+\end{equation}
+
+\subsection{步骤 3：28 维因果因子与三层分层多任务逻辑回归（$\mathbb{Q}\to\mathbb{P}$ 方向校准）}
+
+\textbf{因子构造（严格 \texttt{lag=1}，截止昨日收盘）}：共 28 维特征，经训练集均值/标准差标准化并截断至 $z\in[-3,3]$：
+\begin{itemize}[leftmargin=1.5em,itemsep=1pt,topsep=1pt]
+  \item \textbf{期限结构与展期（4）}：标的合约 \texttt{carry}、最近两流动月显式展期收益 \texttt{carry\_roll\_yield}、20/60 日基差动量；
+  \item \textbf{动量、波动与量仓（19）}：5/20/60 日时序动量及波动率缩放动量、距 52 周高点距离、上下行半方差差、换手率、持仓期限斜率等；
+  \item \textbf{全市场 46 品种横截面排名（3）}：同日主力合约 \texttt{cs\_carry\_rank}、\texttt{cs\_basis\_mom\_60\_rank}、\texttt{cs\_dist\_52w\_rank}（平均秩映射至 $[-0.5, +0.5]$，不跨日填充）；
+  \item \textbf{期限指示（2）}：$\ln(h)$ 与短期限标识 $\texttt{is\_short}=\mathbb{I}(\text{距到期}\le 4\text{自然日})$。
+\end{itemize}
+
+\textbf{三层共享权重模型}：将 46 品种划入 10 个板块，品种 $i$（所属板块 $s(i)$）的系数拆为三层之和 $b_i = \theta_M + \theta_{S,s(i)} + \theta_{P,i}$。以盘口隐含上涨几率 $\text{offset}_n=\operatorname{logit}(q_{\text{up},n})$ 为固定起点，拟合三级 L2 正则逻辑回归：
+\begin{equation}
+  \max_{\theta}\; \sum_{n=1}^{N}\Big[y_n\ln p_n + (1-y_n)\ln(1-p_n)\Big]
+  - \frac{100}{2}\|\theta_M\|_2^2
+  - \frac{1600}{2}\sum_{s=1}^{10}\|\theta_{S,s}\|_2^2
+  - \frac{1600}{2}\sum_{i=1}^{46}\|\theta_{P,i}\|_2^2,
+\end{equation}
+其中 $p_n=\sigma(\text{offset}_n + z_n^\top b_{i(n)})$，$y_n=\mathbb{I}(S_{T_n}>F_{t_n})$。板块与单品种惩罚高达 $1600$，迫使小样本品种借用全市场共性（防过拟合）。牛顿迭代利用树状结构做\textbf{块 Schur 补消元}：从品种层消元至板块层 $\widetilde{H}_i=\lambda_P(H_i+\lambda_P I)^{-1}H_i$，再消元至市场层，每次仅解 $28\times 28$ 线性方程。
+
+\textbf{短期限推理门控与安全截断}：训练期保留全部样本共享统计力；推理期若 $\texttt{is\_short}=1$ 则强制回退纯盘口 $\mathbb{Q}$：
+\begin{equation}
+  \Delta\text{logit} =
+  \begin{cases}
+    0, & \texttt{is\_short}=1,\\
+    \operatorname{clip}(z^\top b_i,\,-0.24,\,+0.24), & \texttt{is\_short}=0,
+  \end{cases}
+  \qquad
+  p_P^{\text{target}} = \sigma\!\big(\operatorname{logit}(q_{\text{up}}) + \Delta\text{logit}\big).
+\end{equation}
+
+\subsection{步骤 4：有界平滑 Esscher 最小 KL 投影与下游优化器耦合}
+
+记第 $j$ 个网格区间的概率质量为 $q_j=Q_{j+1}-Q_j$，落在 $F$ 以上比例为 $d_j\in[0,1]$，标准化对数收益 $u_j/\sigma_u$ 经有界函数 $g_j=\tanh(u_j/\sigma_u)\in(-1,1)$ 映射后，构造指数倾斜分布：
+\begin{equation}
+  w_j(\eta) = \frac{q_j \exp(\eta g_j)}{\sum_l q_l \exp(\eta g_l)}, \qquad
+  \psi(\eta) = \sum_{j} w_j(\eta) d_j = p_P^{\text{target}}.
+\end{equation}
+
+\textbf{存在唯一性与尾部安全证明}：对 $\psi(\eta)$ 按商的求导法则求导，得
+\[
+  \psi'(\eta) = \sum_j w_j g_j d_j - \Big(\sum_j w_j g_j\Big)\Big(\sum_j w_j d_j\Big) = \operatorname{Cov}_{w(\eta)}(g, d) > 0,
+\]
+因 $g_j, d_j$ 均随价格单调不减，故 $\psi(\eta)$ 严格递增，\texttt{brentq} 保证唯一精确解（残差 $<10^{-12}$）。且因 $|g_j|<1$，任意区间缩放倍率锁死在 $e^{-2|\eta^*|}\le w_j/q_j \le e^{2|\eta^*|}$，极端 $\pm 8\sigma$ 尾部永不发散或归零。
+
+\textbf{与下游对数效用优化器的等价关系}：下游在 1,200 情景上最大化 $\sum_j p_j\ln W_j(w)$。在完备市场基准下，用预测分布 $\hat{P}$ 替代真实分布 $P$ 的期望对数增长率损失（Regret）严格等于 $\mathrm{KL}(P\|\hat{P})=\mathbb{E}_P[-\ln\hat{f}]-\mathbb{E}_P[-\ln f]$，即\textbf{收益率空间负对数似然（NLL）的差值}。
+
+%======================================================================
+\section{优化效果评测（通俗 Benchmark 与四轮迭代证据）}
+%======================================================================
+
+\subsection{四层通俗 Benchmark 阶梯（2025-01 至 2026-02，1,101 本真实样本外盘口）}
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4.5pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{对照台阶（由浅入深）} & \textbf{CRPS/F} & \textbf{收益率 NLL} & \textbf{相对历史正态密度提升} & \textbf{689 本中长期方向胜率} \\
+\midrule
+1. 20 日历史波动率正态（\texttt{Hist-RV20}） & 0.030576 & -1.773233 & 基准（$1.00\times$） & --- \\
+2. 平值隐波 BS 正态（\texttt{BS-ATM}，无微笑） & 0.030312（-0.86\%） & -1.870003 & $+10.2\%$ & --- \\
+3. Soft-KL 完整期权底座（\texttt{Q}） & 0.030102（-1.55\%） & -1.924685 & $+16.4\%$ & 48.04\%（331/689） \\
+\textbf{4. 最终生产模型（\texttt{R3}）} & \textbf{0.029706（-2.85\%）} & \textbf{-1.934096} & \textbf{$+17.5\%$} & \textbf{54.57\%（376/689，+6.53pp）} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\textbf{真金白银经济转化（10 bp 成本，半凯利期货 + 实盘卖一价期权，独立审计回测）}：纯盘口 \texttt{Q} 收益 $-0.005\%$（无方向，近空仓）；同规模无脑只做多收益 $+0.982\%$、Sharpe $1.59$、回撤 $0.289\%$；\textbf{本模型 \texttt{R3} 收益 $+1.273\%$（+30\%）、Sharpe $2.24$（+41\%）、回撤 $0.144\%$（砍半）}，盈亏平衡摩擦成本 $132.6\text{ bp}$。
+
+\subsection{四轮迭代取舍与独立审计边界}
+
+\begin{table}[htbp]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}p{1.4cm}p{4.3cm}p{6.5cm}p{2.8cm}@{}}
+\toprule
+\textbf{轮次} & \textbf{实验设计} & \textbf{1,101 本滚动样本外核心结果} & \textbf{决策} \\
+\midrule
+Round 1 & Soft-KL + 全期限三层分层回归 & 相对 Q：CRPS $-0.94\%$、Brier $-0.61\%$，95\% 区间跨零 & 底座有效，短端拖累 \\
+Round 2 & ① 短期限门控（$\le 4$ 天退 Q）\newline ② 二阶 VRP 波动率缩放 & ① 相对 Q：CRPS $-1.06\%$、NLL $-0.00789$、Brier $-1.33\%$，三项 95\% CI 首次全负；② VRP 恶化双指标 & \textbf{晋级门控}；\newline 拒绝 VRP 压缩 \\
+Round 3 & ① 激活 3 个横截面排名 + 展期收益\newline ② 期权偏度/峰度方向因子 & ① \textbf{相对 Q：CRPS $-1.32\%$、NLL $-0.00941$、Brier $-1.49\%$}（相对 R2 的 CRPS 95\% CI 严格为负）；② 期权微观恶化 & \textbf{晋级为生产版 R3}；\newline 拒绝期权微观 \\
+Round 4 & 文献校准：Beta-CDF（Fackler 1990）、CRRA（Bliss 2004）、局部倾斜 & \texttt{R3+Beta} 平均分更优且收益达 $+1.59\%$，但\textbf{单边最差 10\% 暴跌 NLL 恶化 $+0.0686$（$p=0.0001$）、回撤翻倍} & \textbf{主动拒绝}，保护暴跌尾安全 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{独立验证委员会（Astra 6.3 ULTRA）裁决：Conditional-Go（57/100）}。工程复现 86/100（46 份参数与 63 批次零误差复现）；核心诚实边界有三点：(1) 三轮消融复用同一 2025--2026 窗口，两次晋级 6 项增量经 Holm 多重校正为 0/6 显著；(2) 约 70\% 净收益集中在贵金属与有色板块及前 10\% 大行情；(3) 2026-05-25 冻结后的纯盲态新样本尚为 0 本。因此当前冻结 \texttt{R3} 进入合作方优化器\textbf{影子联调}，待新行情盲态确认后再放开实盘资金。
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=0.90\textwidth]{D:/ZIA_optionStrategy/.private/hierarchy/hierarchical_oos.png}
+  \caption{样本外逐品种误差变化（45 品种 / 1,101 配对预测，绿色向左为误差下降）}
+\end{figure}
+
+\noindent\textbf{核心参考文献}：Avellaneda 等 (1997, \textit{Appl. Math. Finance}) Soft-KL 相对熵底座；Høg \& Tsiaras (2011, \textit{J. Futures Markets}) 商品期权 $\mathbb{Q}\to\mathbb{P}$ 校准；Evgeniou \& Pontil (2004, \textit{KDD}) 正则化多任务分层权重；Koijen 等 (2018, \textit{JFE}) Carry；Boons \& Prado (2019, \textit{JF}) Basis-Momentum；Gneiting \& Raftery (2007, \textit{JASA}) 严格固有评分规则；Fackler \& King (1990, \textit{AJAE}) \& Bliss \& Panigirtzoglou (2004, \textit{JF}) 校准对照。
+
+\end{document}

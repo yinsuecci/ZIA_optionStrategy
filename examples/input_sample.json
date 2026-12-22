@@ -1,0 +1,87 @@
+{
+  "symbol": "AU",
+  "future": "AU2607",
+  "asof": "2026-05-26T06:55:00+00:00",
+  "expiry": "2026-06-25T06:55:00+00:00",
+  "term": "main",
+  "sessions": 22,
+  "known_at": "2026-05-26T06:54:59+00:00",
+  "rate_known_at": "2026-05-25T06:55:00+00:00",
+  "daily_known_at": "2026-05-25T06:55:00+00:00",
+  "features_known_at": "2026-05-25T06:55:00+00:00",
+  "feature_cut": 20260525,
+  "forward": 100,
+  "discount": 0.99,
+  "sd": 0.1,
+  "quotes": [
+    {
+      "side": "C",
+      "strike": 95,
+      "bid": 6.750990789424337,
+      "ask": 6.88737444173594,
+      "known_at": "2026-05-26T06:54:59+00:00"
+    },
+    {
+      "side": "P",
+      "strike": 95,
+      "bid": 1.8504907894243232,
+      "ask": 1.887874441735926,
+      "known_at": "2026-05-26T06:54:59+00:00"
+    },
+    {
+      "side": "C",
+      "strike": 100,
+      "bid": 3.9084047204377694,
+      "ask": 3.9873623915577245,
+      "known_at": "2026-05-26T06:54:59+00:00"
+    },
+    {
+      "side": "P",
+      "strike": 100,
+      "bid": 3.9084047204377694,
+      "ask": 3.9873623915577245,
+      "known_at": "2026-05-26T06:54:59+00:00"
+    },
+    {
+      "side": "C",
+      "strike": 105,
+      "bid": 2.022945157054659,
+      "ask": 2.0638127359850564,
+      "known_at": "2026-05-26T06:54:59+00:00"
+    },
+    {
+      "side": "P",
+      "strike": 105,
+      "bid": 6.923445157054652,
+      "ask": 7.06331273598505,
+      "known_at": "2026-05-26T06:54:59+00:00"
+    }
+  ],
+  "features": {
+    "carry": null,
+    "basis_mom_20": null,
+    "basis_mom_60": null,
+    "tsmom_5": 0.03,
+    "tsmom_20": 0.05,
+    "tsmom_60": null,
+    "dist_52w_high": null,
+    "close_settle_gap": null,
+    "good_bad_rv_diff": null,
+    "oi_chg_20": null,
+    "vol_oi_ratio": 1,
+    "carry_vol": null,
+    "tsmom_5_vol": null,
+    "tsmom_20_vol": null,
+    "tsmom_60_vol": null,
+    "curve_curv": null,
+    "front_oi_share": null,
+    "oi_term_slope": null,
+    "vol_ratio": null,
+    "volume_shift": null,
+    "down_share": null,
+    "range_pos": null,
+    "cs_carry_rank": null,
+    "cs_basis_mom_60_rank": null,
+    "cs_dist_52w_rank": null
+  }
+}

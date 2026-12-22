@@ -33,7 +33,7 @@
         "SI", "SM", "SN", "SR", "TA", "UR", "V", "Y", "ZC", "ZN"
       ]
     },
-    "term": { "type": "string", "enum": ["short", "main", "medium", "long"], "description": "Option expiry bucket." },
+    "term": { "type": "string", "enum": ["short", "main", "medium", "long"], "description": "Shanghai calendar days to expiry: short (up to 4) returns pure Q; main (5-45), medium (46-120), long (121+) allow directional tilt." },
     "asof": { "type": "string", "format": "date-time", "description": "Timezone-aware ISO-8601 forecast timestamp (known_at < asof < expiry)." },
     "known_at": { "type": "string", "format": "date-time" },
     "expiry": { "type": "string", "format": "date-time" },
@@ -67,7 +67,7 @@
     "daily_known_at": { "type": "string", "format": "date-time" },
     "features": {
       "type": "object",
-      "description": "22 commodity factors and three reserved cs_ keys with zero weight. Use null for missing values. The engine derives log_h and is_short from sessions and term.",
+      "description": "22 contract factors, three same-session market ranks and optional annualized front/next roll. Use null for missing values. All bars must predate the forecast day.",
       "required": [
         "carry", "basis_mom_20", "basis_mom_60", "tsmom_5", "tsmom_20", "tsmom_60",
         "dist_52w_high", "close_settle_gap", "good_bad_rv_diff", "oi_chg_20", "vol_oi_ratio",
@@ -75,7 +75,8 @@
         "front_oi_share", "oi_term_slope", "vol_ratio", "volume_shift", "down_share",
         "range_pos", "cs_carry_rank", "cs_basis_mom_60_rank", "cs_dist_52w_rank"
       ],
-      "maxProperties": 25,
+      "propertyNames": { "pattern": "^(carry|basis_mom_20|basis_mom_60|tsmom_5|tsmom_20|tsmom_60|dist_52w_high|close_settle_gap|good_bad_rv_diff|oi_chg_20|vol_oi_ratio|carry_vol|tsmom_5_vol|tsmom_20_vol|tsmom_60_vol|curve_curv|front_oi_share|oi_term_slope|vol_ratio|volume_shift|down_share|range_pos|cs_carry_rank|cs_basis_mom_60_rank|cs_dist_52w_rank|carry_roll_yield)$" },
+      "maxProperties": 26,
       "additionalProperties": { "type": ["number", "null"] }
     },
     "event": {
